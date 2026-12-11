@@ -26,6 +26,8 @@ FROM base AS runtime
 ENV NODE_ENV=production
 # FFmpeg / ffprobe for the media pipeline (thumbnails, HLS / DASH, waveforms).
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+# Replace the base image's npm, which bundles an affected cross-spawn version.
+RUN npm install --global --no-audit --no-fund npm@11.21.3 && npm cache clean --force
 COPY --from=build /app /app
 RUN mkdir -p /data/storage /data/tmp /data/node && chown -R node:node /data
 USER node
