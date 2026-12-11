@@ -240,3 +240,22 @@ jobs:
           image: ghcr.io/${{ github.repository_owner }}/cdnpanel-${{ matrix.name }}@${{ steps.build.outputs.digest }}
           artifact-name: sbom-${{ matrix.name }}.spdx.json
           format: spdx-json
+          upload-release-assets: false
+
+  release-sboms:
+    name: Attach release SBOMs
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: images
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sbom-*.spdx.json
+          merge-multiple: true
+      - name: Attach API and web SBOMs to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" sbom-api.spdx.json sbom-web.spdx.json --clobber
