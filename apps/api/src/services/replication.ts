@@ -8,6 +8,7 @@ import { enqueueReplication } from '../lib/queue.js';
 import { driverFor, driverForId } from '../lib/storageRegistry.js';
 import { emitWebhookEvent } from '../lib/webhooks.js';
 import { getZones, zoneForFolder, zoneForPath, folderPathOf, type ZoneWithRelations } from '../lib/zones.js';
+import { parallelDelivery } from './parallelDelivery.js';
 
 const log = baseLogger.child({ service: 'replication' });
 
@@ -226,6 +227,7 @@ export async function openFileStream(
   file: Pick<File, 'id' | 'storageProviderId' | 'storageKey' | 'sha256' | 'folderId'>,
   range: ByteRange | null,
   candidates?: SourceCandidate[],
+  parallelSize = 0,
 ): Promise<{ stream: Readable; providerId: string; role: 'primary' | 'replica' }> {
   let list = candidates;
   if (!list) {
@@ -239,7 +241,8 @@ export async function openFileStream(
   for (const c of list) {
     try {
       const { driver } = await driverForId(c.providerId);
-      return { stream: await driver.get(c.key, range ?? undefined), providerId: c.providerId, role: c.role };
+      const parallel = !range && list.length === 1 && parallelDelivery(driver, c.key, parallelSize);
+      return { stream: parallel || await driver.get(c.key, range ?? undefined), providerId: c.providerId, role: c.role };
     } catch (err) {
       lastErr = err;
       log.warn({ file_id: file.id, provider_id: c.providerId, err: (err as Error).message }, 'storage read failed, trying next location');

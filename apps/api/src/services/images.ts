@@ -255,7 +255,7 @@ export async function getOrCreateVariant(file: File, p: TransformParams, canonic
   if (!job) {
     started = Date.now();
     job = (async () => {
-      const { stream } = await openFileStream(file, null);
+      const { stream } = await openFileStream(file, null, undefined, file.visibility === 'PUBLIC' ? Number(file.size) : 0);
       const source = await toBuffer(stream, MAX_SOURCE_BYTES);
       let watermark: Buffer | undefined;
       if (p.wm) {

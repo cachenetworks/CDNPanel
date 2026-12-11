@@ -286,7 +286,7 @@ export async function sendFile(req: FastifyRequest, reply: FastifyReply, file: F
     const cached = cachedDelivery(cacheKey, range);
     if (cached) return reply.code(status).header('X-CDN-Origin-Cache', 'HIT').send(cached);
   }
-  const { stream, role } = await openFileStream(file, range, candidates);
+  const { stream, role } = await openFileStream(file, range, candidates, cacheKey ? size : 0);
   if (role === 'replica') reply.header('X-CDN-Source', 'replica');
   stream.on('error', (err) => req.log.error({ err, file_id: file.id }, 'storage stream error'));
   return reply.code(status).send(cacheKey && !range ? retainDelivery(cacheKey, size, stream) : stream);
