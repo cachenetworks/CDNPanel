@@ -46,7 +46,8 @@ export function cachePolicy(input: {
     return { cacheControl: settings.files.privateCacheControl, cdnCacheControl: 'no-store', edgeTtl: 0, browserTtl: 0, bypass: true, rule: null, tags, source: 'private' };
   }
   if (file.cacheControl) {
-    return { cacheControl: file.cacheControl, cdnCacheControl: null, edgeTtl: maxAge(file.cacheControl), browserTtl: maxAge(file.cacheControl), bypass: false, rule: null, tags, source: 'file' };
+    const bypass = /(?:^|,)\s*(?:private|no-store|no-cache)\s*(?:=|,|$)/i.test(file.cacheControl);
+    return { cacheControl: file.cacheControl, cdnCacheControl: null, edgeTtl: bypass ? 0 : maxAge(file.cacheControl), browserTtl: maxAge(file.cacheControl), bypass, rule: null, tags, source: 'file' };
   }
   const rule = zone?.cacheRules.find((r) => r.enabled && globMatch(r.pattern, relPath)) ?? null;
   const ruleRef = rule ? { id: rule.id, name: rule.name, pattern: rule.pattern } : null;
@@ -58,7 +59,7 @@ export function cachePolicy(input: {
     const edge = settings.cache.defaultEdgeTtl;
     return {
       cacheControl: settings.files.defaultCacheControl,
-      cdnCacheControl: `max-age=${edge}`,
+      cdnCacheControl: edge > 0 ? `max-age=${edge}` : 'no-store',
       edgeTtl: edge,
       browserTtl: maxAge(settings.files.defaultCacheControl),
       bypass: false,

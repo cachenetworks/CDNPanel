@@ -10,6 +10,7 @@ import { driverForId } from '../lib/storageRegistry.js';
 import { folderPathOf, getZones, zoneBaseUrl, zoneForPath } from '../lib/zones.js';
 import { authorizeDelivery, etagMatches, prepareDelivery } from '../services/delivery.js';
 import { cachePolicy } from '../services/cachePolicy.js';
+import { cachedDelivery, retainDelivery } from '../services/deliveryCache.js';
 import { requireFile } from '../services/files.js';
 import { canonicalTransform, getOrCreateVariant, parseTransform, purgeVariants, resolveFormat, signTransform, transformQuery, TRANSFORMABLE, verifyTransformSignature } from '../services/images.js';
 import { autoPurgeFiles } from '../services/purge.js';
@@ -85,8 +86,12 @@ export const imageRoutes: RouteDef<any, any, any>[] = [
         reply.raw.end();
         return reply;
       }
+      const cacheKey = isPublic && !policy.bypass && policy.edgeTtl > 0 ? variant.id : null;
+      const cached = cacheKey && cachedDelivery(cacheKey);
+      if (cached) return reply.code(200).header('X-CDN-Origin-Cache', 'HIT').send(cached);
       const { driver } = await driverForId(variant.storageProviderId);
-      return reply.code(200).send(await driver.get(variant.storageKey));
+      const stream = await driver.get(variant.storageKey);
+      return reply.code(200).send(cacheKey ? retainDelivery(cacheKey, Number(variant.size), stream) : stream);
     },
   }),
   defineRoute({

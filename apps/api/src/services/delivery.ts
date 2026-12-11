@@ -7,6 +7,7 @@ import { getSettings } from '../lib/settings.js';
 import { driverForId } from '../lib/storageRegistry.js';
 import { folderPathOf, getZones, zoneForHost, zoneForPath, type ZoneWithRelations } from '../lib/zones.js';
 import { cachePolicy, zoneRelativePath } from './cachePolicy.js';
+import { cachedDelivery, retainDelivery } from './deliveryCache.js';
 import { enforceEdgeSecurity } from './edgeSecurity.js';
 import { openFileStream, sourceCandidates } from './replication.js';
 import { assertDeliveryQuota } from './usage.js';
@@ -252,9 +253,8 @@ export async function sendFile(req: FastifyRequest, reply: FastifyReply, file: F
   const e = env();
   const candidates = await sourceCandidates(file, ctx.zone, req.country);
   const first = candidates[0]!;
-  const { driver } = await driverForId(first.providerId);
-  if (first.role === 'replica') reply.header('X-CDN-Source', 'replica');
-  if (e.DELIVERY_MODE === 'x-accel' && driver.resolvePath && candidates.length === 1) {
+  const { driver } = e.DELIVERY_MODE === 'stream' ? {} : await driverForId(first.providerId);
+  if (e.DELIVERY_MODE === 'x-accel' && driver?.resolvePath && candidates.length === 1) {
     // Nginx serves the bytes (incl. ranges) from the internal location; authorization already passed.
     reply.removeHeader('Content-Length');
     reply.removeHeader('Content-Range');
@@ -262,7 +262,8 @@ export async function sendFile(req: FastifyRequest, reply: FastifyReply, file: F
     reply.header('X-Accel-Buffering', 'no');
     return reply.code(200).send();
   }
-  if (e.DELIVERY_MODE === 'redirect' && driver.presignGet) {
+  if (e.DELIVERY_MODE === 'redirect' && driver?.presignGet) {
+    if (first.role === 'replica') reply.header('X-CDN-Source', 'replica');
     const ttl = isPublic ? 3600 : 300;
     const url = await driver.presignGet(first.key, {
       expiresIn: ttl,
@@ -273,11 +274,20 @@ export async function sendFile(req: FastifyRequest, reply: FastifyReply, file: F
     reply.removeHeader('Content-Length');
     reply.removeHeader('Content-Range');
     reply.header('Cache-Control', 'private, no-store');
+    reply.header('CDN-Cache-Control', 'no-store');
     req.analytics.cacheStatus = 'redirect';
     return reply.redirect(url, 302);
   }
 
-  const { stream } = await openFileStream(file, range ? { start: range.start, end: range.end } : null, candidates);
+  const cacheKey = isPublic && !policy.bypass && policy.edgeTtl > 0 && candidates.length === 1 && file.sha256
+    ? JSON.stringify([file.id, first.providerId, first.key, file.version, file.sha256])
+    : null;
+  if (cacheKey) {
+    const cached = cachedDelivery(cacheKey, range);
+    if (cached) return reply.code(status).header('X-CDN-Origin-Cache', 'HIT').send(cached);
+  }
+  const { stream, role } = await openFileStream(file, range, candidates);
+  if (role === 'replica') reply.header('X-CDN-Source', 'replica');
   stream.on('error', (err) => req.log.error({ err, file_id: file.id }, 'storage stream error'));
-  return reply.code(status).send(stream);
+  return reply.code(status).send(cacheKey && !range ? retainDelivery(cacheKey, size, stream) : stream);
 }
